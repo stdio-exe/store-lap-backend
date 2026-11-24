@@ -3,6 +3,7 @@ import authRouter from "./routes/auth.route.js";
 import { FRONTEND_DEV_URL, FRONTEND_PROD_URL, NODE_ENV } from "./config/index.js";
 import cors from "cors";
 import cookieParser from "cookie-parser";
+import productRouter from "./routes/product.route.js";
 
 const app = express();
 app.use(
@@ -17,6 +18,7 @@ app.use(express.urlencoded({ extended: false }));
 app.use(express.json());
 
 app.use("/api", authRouter);
+app.use("/api", productRouter);
 
 // === 5 - START UP SERVER ===
 app.listen(8080, () => console.log(`Server running on ${8080}`));
