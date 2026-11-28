@@ -29,7 +29,7 @@
   },
   "homepage": "https://github.com/mjosh51/authentication-authorization-expressjs-tutorial-starterfiles#readme",
   "dependencies": {
-    "@payos/node": "^2.0.5",
+    "@payos/node": "^2.0.6",
     "bcrypt": "^5.1.0",
     "cloudinary": "^2.10.1",
     "cookie-parser": "^1.4.6",

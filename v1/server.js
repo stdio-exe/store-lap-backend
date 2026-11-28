@@ -7,10 +7,10 @@ import productRouter from "./routes/product.route.js";
 
 const app = express();
 app.use(
-  cors({
-    origin: `${NODE_ENV === "development" ? FRONTEND_DEV_URL : FRONTEND_PROD_URL}`,
-    credentials: true,
-  }),
+    cors({
+        origin: `${NODE_ENV === "development" ? FRONTEND_DEV_URL : FRONTEND_PROD_URL}`,
+        credentials: true,
+    }),
 );
 app.disable("x-powered-by");
 app.use(cookieParser());
@@ -19,6 +19,7 @@ app.use(express.json());
 
 app.use("/api", authRouter);
 app.use("/api", productRouter);
+app.use("/api", orderRouter);
 
 // === 5 - START UP SERVER ===
 app.listen(8080, () => console.log(`Server running on ${8080}`));
