@@ -13,7 +13,6 @@ const CreatePayment = async (req, res) => {
 
         const { orderId } = req.body;
 
-        // 1. Tìm đơn hàng theo order_id
         const [orders] = await pool.query("SELECT * FROM orders WHERE order_id = ? LIMIT 1", [
             orderId,
         ]);

@@ -5,6 +5,7 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import productRouter from "./routes/product.route.js";
 import orderRouter from "./routes/order.route.js";
+import voucherRouter from "./routes/voucher.route.js";
 
 const app = express();
 app.use(
@@ -20,6 +21,7 @@ app.use(express.json());
 
 app.use("/api", authRouter);
 app.use("/api", productRouter);
+app.use("/api", voucherRouter);
 app.use("/api", orderRouter);
 
 // === 5 - START UP SERVER ===

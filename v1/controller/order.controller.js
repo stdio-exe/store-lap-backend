@@ -12,13 +12,14 @@ const createOrder = async (req, res) => {
         address,
         notes,
         payment_method = "Online",
+        voucher_code,
     } = req.body;
 
     if (!Array.isArray(cart_items) || cart_items.length === 0) {
         return res.status(400).json({
             status: "error",
             code: 400,
-            message: "Cart items cannot be empty.",
+            message: "Rỏ hàng không được để trống.",
         });
     }
 
@@ -35,7 +36,7 @@ const createOrder = async (req, res) => {
                 );
 
                 if (rows.length === 0) {
-                    throw new Error(`Product with id ${item.product_id} not found.`);
+                    throw new Error(`Không tìm thấy sản phẩm có id ${item.product_id}`);
                 }
 
                 return {
@@ -45,9 +46,73 @@ const createOrder = async (req, res) => {
             }),
         );
 
-        const totalPayment = products.reduce((sum, item) => {
+        const subTotal = products.reduce((sum, item) => {
             return sum + Number(item.product.price) * Number(item.quantity);
         }, 0);
+
+        let discountAmount = 0;
+        let appliedVoucherId = null;
+
+        if (voucher_code && String(voucher_code).trim()) {
+            const cleanCode = String(voucher_code).trim().toUpperCase();
+            const [voucherRows] = await connection.query(
+                "SELECT * FROM vouchers WHERE UPPER(code) = ? LIMIT 1 FOR UPDATE",
+                [cleanCode],
+            );
+
+            if (voucherRows.length === 0) {
+                throw new Error("Mã giảm giá không tồn tại.");
+            }
+
+            const voucher = voucherRows[0];
+            const now = new Date();
+
+            if (Number(voucher.is_active) !== 1) {
+                throw new Error("Mã giảm giá hiện đang tạm khóa.");
+            }
+
+            if (now < new Date(voucher.start_date)) {
+                throw new Error("Mã giảm giá chưa đến thời gian sử dụng.");
+            }
+
+            if (now > new Date(voucher.end_date)) {
+                throw new Error("Mã giảm giá đã hết hạn.");
+            }
+
+            if (Number(voucher.used_count) >= Number(voucher.usage_limit)) {
+                throw new Error("Mã giảm giá đã hết lượt sử dụng.");
+            }
+
+            const minOrderValue = Number(voucher.min_order_value);
+            if (subTotal < minOrderValue) {
+                throw new Error(
+                    `Đơn hàng cần đạt tối thiểu ${minOrderValue.toLocaleString("vi-VN")}đ để áp dụng mã này.`,
+                );
+            }
+
+            const discountValue = Number(voucher.discount_value);
+
+            if (voucher.discount_type === "fixed") {
+                discountAmount = discountValue;
+            } else if (voucher.discount_type === "percent") {
+                discountAmount = Math.floor((subTotal * discountValue) / 100);
+
+                if (
+                    voucher.max_discount !== null &&
+                    discountAmount > Number(voucher.max_discount)
+                ) {
+                    discountAmount = Number(voucher.max_discount);
+                }
+            }
+
+            if (discountAmount > subTotal) {
+                discountAmount = subTotal;
+            }
+
+            appliedVoucherId = voucher.id;
+        }
+
+        const totalPayment = subTotal - discountAmount;
 
         let existingOrders = [];
         let randomOrderId = null;
@@ -97,6 +162,12 @@ const createOrder = async (req, res) => {
             [orderItemValues],
         );
 
+        if (appliedVoucherId) {
+            await connection.query("UPDATE vouchers SET used_count = used_count + 1 WHERE id = ?", [
+                appliedVoucherId,
+            ]);
+        }
+
         await connection.commit();
 
         const [savedOrderRows] = await connection.query(
@@ -112,7 +183,7 @@ const createOrder = async (req, res) => {
         res.status(200).json({
             status: "success",
             data: [savedOrder],
-            message: "Order has been successfully created.",
+            message: "Tạo order thành công.",
         });
     } catch (err) {
         await connection.rollback();
