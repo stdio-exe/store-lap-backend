@@ -21,6 +21,7 @@ const {
     CLIENT_ID,
     API_KEY,
     CHECKSUM_KEY,
+    RESET_PASSWORD_TOKEN,
 } = process.env;
 
 export {
@@ -43,4 +44,5 @@ export {
     CLIENT_ID,
     API_KEY,
     CHECKSUM_KEY,
+    RESET_PASSWORD_TOKEN,
 };
