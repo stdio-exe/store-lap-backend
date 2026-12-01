@@ -82,7 +82,7 @@ const receiveWebhook = async (req, res) => {
 
         const { paymentLinkId, amount } = req.body.data || {};
 
-        const [orders] = await db.query("SELECT * FROM orders WHERE paymentLinkId = ? LIMIT 1", [
+        const [orders] = await pool.query("SELECT * FROM orders WHERE paymentLinkId = ? LIMIT 1", [
             paymentLinkId,
         ]);
 
@@ -114,7 +114,7 @@ const receiveWebhook = async (req, res) => {
             }
         }
 
-        await db.query("UPDATE orders SET payment_status = ?, status = ? WHERE id = ?", [
+        await pool.query("UPDATE orders SET payment_status = ?, status = ? WHERE id = ?", [
             newPaymentStatus,
             newStatus,
             order.id,
