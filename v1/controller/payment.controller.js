@@ -42,7 +42,7 @@ const CreatePayment = async (req, res) => {
             amount: Number(order.total_payment),
             description: `TT ${order.order_id}`,
             returnUrl: `${FRONTEND_PROD_URL}/`,
-            cancelUrl: `${FRONTEND_PROD_URL}/cancel_url`,
+            cancelUrl: `${FRONTEND_PROD_URL}/`,
             expiredAt: Math.floor(Date.now() / 1000) + 300,
         };
 

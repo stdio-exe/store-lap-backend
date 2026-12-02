@@ -4,6 +4,7 @@ const getProducts = async (req, res) => {
     try {
         const { category } = req.params;
         const {
+            q = "",
             orderBy = "default",
             order = "1",
             page = "1",
@@ -20,18 +21,37 @@ const getProducts = async (req, res) => {
         const cpuArr = JSON.parse(cpu);
         const ramArr = JSON.parse(ram);
         const storageArr = JSON.parse(storage);
-        const categoryList = category
-            ? category
-                  .split(/[-,]/)
-                  .map((c) => c.trim())
-                  .filter(Boolean)
-            : [];
+
         const conditions = [];
         const params = [];
 
-        for (const cat of categoryList) {
-            conditions.push("FIND_IN_SET(?, LOWER(p.category)) > 0");
-            params.push(cat.toLowerCase());
+        if (category && category !== "all") {
+            const categoryList = category
+                .split(/[-,]/)
+                .map((c) => c.trim())
+                .filter(Boolean);
+
+            for (const cat of categoryList) {
+                conditions.push("FIND_IN_SET(?, LOWER(p.category)) > 0");
+                params.push(cat.toLowerCase());
+            }
+        }
+
+        if (q && q.trim() !== "") {
+            const words = q.trim().split(/\s+/).filter(Boolean);
+
+            for (const word of words) {
+                const keyword = `%${word.toLowerCase()}%`;
+                conditions.push(`(
+                            LOWER(p.name) LIKE ? 
+                            OR LOWER(p.cpu) LIKE ? 
+                            OR LOWER(p.card) LIKE ? 
+                            OR LOWER(p.ram) LIKE ? 
+                            OR LOWER(p.storage) LIKE ? 
+                            OR LOWER(p.category) LIKE ?
+                )`);
+                params.push(keyword, keyword, keyword, keyword, keyword, keyword);
+            }
         }
 
         if (priceArr.length > 0) {
