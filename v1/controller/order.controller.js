@@ -19,7 +19,7 @@ const createOrder = async (req, res) => {
         return res.status(400).json({
             status: "error",
             code: 400,
-            message: "Rỏ hàng không được để trống.",
+            message: "Giỏ hàng không được để trống.",
         });
     }
 
@@ -28,26 +28,45 @@ const createOrder = async (req, res) => {
     try {
         await connection.beginTransaction();
 
-        const products = await Promise.all(
-            cart_items.map(async (item) => {
-                const [rows] = await connection.query(
-                    "SELECT * FROM products WHERE id = ? LIMIT 1",
-                    [item.product_id],
-                );
-
-                if (rows.length === 0) {
-                    throw new Error(`Không tìm thấy sản phẩm có id ${item.product_id}`);
-                }
-
-                return {
-                    ...item,
-                    product: rows[0],
-                };
-            }),
+        const sortedCartItems = [...cart_items].sort(
+            (a, b) => Number(a.product_id) - Number(b.product_id),
         );
 
+        const products = [];
+        for (const item of sortedCartItems) {
+            const quantity = Number(item.quantity);
+            if (!Number.isInteger(quantity) || quantity <= 0) {
+                throw new Error(`Số lượng sản phẩm (id: ${item.product_id}) không hợp lệ.`);
+            }
+
+            // Dùng FOR UPDATE để khóa dòng sản phẩm, tránh 2 người đặt vượt quá tồn kho cùng lúc
+            const [rows] = await connection.query(
+                "SELECT * FROM products WHERE id = ? LIMIT 1 FOR UPDATE",
+                [item.product_id],
+            );
+
+            if (rows.length === 0) {
+                throw new Error(`Không tìm thấy sản phẩm có id ${item.product_id}`);
+            }
+
+            const product = rows[0];
+            const currentStock = Number(product.stock);
+
+            if (currentStock < quantity) {
+                throw new Error(
+                    `Sản phẩm "${product.name}" chỉ còn ${currentStock} sản phẩm trong kho.`,
+                );
+            }
+
+            products.push({
+                ...item,
+                quantity,
+                product,
+            });
+        }
+
         const subTotal = products.reduce((sum, item) => {
-            return sum + Number(item.product.price) * Number(item.quantity);
+            return sum + Number(item.product.price) * item.quantity;
         }, 0);
 
         let discountAmount = 0;
@@ -153,7 +172,7 @@ const createOrder = async (req, res) => {
         const orderItemValues = products.map((item) => [
             insertedOrderId,
             item.product_id,
-            Number(item.quantity),
+            item.quantity,
             Number(item.product.price),
         ]);
 
@@ -161,6 +180,14 @@ const createOrder = async (req, res) => {
             "INSERT INTO order_items (order_id, product_id, quantity, price) VALUES ?",
             [orderItemValues],
         );
+
+        // Trừ số lượng tồn kho tương ứng cho từng sản phẩm
+        for (const item of products) {
+            await connection.query("UPDATE products SET stock = stock - ? WHERE id = ?", [
+                item.quantity,
+                item.product_id,
+            ]);
+        }
 
         if (appliedVoucherId) {
             await connection.query("UPDATE vouchers SET used_count = used_count + 1 WHERE id = ?", [
