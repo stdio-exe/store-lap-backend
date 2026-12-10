@@ -83,10 +83,16 @@ const getProducts = async (req, res) => {
         }
 
         if (brandArr.length > 0) {
-            const brandConds = brandArr.map(() => "FIND_IN_SET(?, LOWER(p.category)) > 0");
-            conditions.push(`(${brandConds.join(" OR ")})`);
+            const brandConds = [];
             for (const b of brandArr) {
-                params.push(b.toLowerCase());
+                const cleanBrand = b.trim().toLowerCase();
+                if (cleanBrand) {
+                    brandConds.push("LOWER(p.name) LIKE ?");
+                    params.push(`%${cleanBrand}%`);
+                }
+            }
+            if (brandConds.length > 0) {
+                conditions.push(`(${brandConds.join(" OR ")})`);
             }
         }
 
