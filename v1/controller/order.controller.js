@@ -224,4 +224,140 @@ const createOrder = async (req, res) => {
     }
 };
 
-export { createOrder };
+const VALID_PHASES = [
+    "waiting-payment",
+    "pending-confirmation",
+    "awaiting-pickup",
+    "inTransit",
+    "delivered",
+    "cancelled",
+];
+
+const getHistoryOrder = async (req, res) => {
+    try {
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({
+                status: "error",
+                message: "Unauthorized",
+            });
+        }
+
+        const { phase } = req.params;
+        const { payment_status } = req.query;
+
+        if (!VALID_PHASES.includes(phase)) {
+            return res.status(400).json({
+                status: "error",
+                message: `Trạng thái đơn hàng không hợp lệ: ${phase}`,
+            });
+        }
+
+        let paymentStatusArr = [];
+        try {
+            paymentStatusArr = JSON.parse(payment_status);
+        } catch {
+            return res.status(400).json({
+                status: "error",
+                message: "payment_status phải là chuỗi JSON mảng hợp lệ.",
+            });
+        }
+
+        if (paymentStatusArr.length === 0) {
+            return res.status(400).json({
+                status: "error",
+                message: "Thiếu điều kiện payment_status.",
+            });
+        }
+
+        const [orders] = await pool.query(
+            `SELECT * FROM orders 
+                 WHERE user_id = ? 
+                        AND status = ? 
+                        AND payment_status IN (?)
+                ORDER BY created_at DESC, id DESC`,
+            [userId, phase, paymentStatusArr],
+        );
+
+        if (orders.length === 0) {
+            return res.status(200).json({
+                status: "success",
+                data: [],
+            });
+        }
+
+        const orderIDs = orders.map((order) => order.id);
+
+        const [itemRows] = await pool.query(
+            `SELECT 
+            oi.id AS item_id,
+            oi.order_id,
+            oi.product_id,
+            oi.quantity,
+            oi.price AS order_price,
+            p.*
+        FROM order_items oi
+        LEFT JOIN products p ON oi.product_id = p.id
+        WHERE oi.order_id IN (?)`,
+            [orderIDs],
+        );
+
+        // 5. Lấy danh sách ảnh từ bảng product_images cho các sản phẩm có trong đơn
+        const productIds = [...new Set(itemRows.map((row) => row.product_id).filter(Boolean))];
+
+        const imagesByProductId = {};
+        if (productIds.length > 0) {
+            const [imageRows] = await pool.query(
+                "SELECT * FROM product_images WHERE product_id IN (?)",
+                [productIds],
+            );
+
+            for (const img of imageRows) {
+                if (!imagesByProductId[img.product_id]) {
+                    imagesByProductId[img.product_id] = [];
+                }
+                imagesByProductId[img.product_id].push(img);
+            }
+        }
+
+        const itemsByOrderId = {};
+        for (const row of itemRows) {
+            const { item_id, order_id, product_id, quantity, order_price, ...productData } = row;
+
+            const productImages = imagesByProductId[product_id] || [];
+
+            if (!itemsByOrderId[order_id]) {
+                itemsByOrderId[order_id] = [];
+            }
+
+            itemsByOrderId[order_id].push({
+                id: item_id,
+                product_id,
+                quantity,
+                price: order_price,
+                product: {
+                    ...productData,
+                    images: productImages,
+                },
+            });
+        }
+
+        const ordersWithItems = orders.map((order) => ({
+            ...order,
+            items: itemsByOrderId[order.id] || [],
+        }));
+
+        return res.status(200).json({
+            status: "success",
+            data: ordersWithItems,
+        });
+    } catch (err) {
+        console.error("getHistoryOrder error:", err);
+        return res.status(500).json({
+            status: "error",
+            message: err.message,
+        });
+    }
+};
+
+export { createOrder, getHistoryOrder };
