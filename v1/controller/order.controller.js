@@ -244,7 +244,6 @@ const getHistoryOrder = async (req, res) => {
         }
 
         const { phase } = req.params;
-        const { payment_status } = req.query;
 
         if (!VALID_PHASES.includes(phase)) {
             return res.status(400).json({
@@ -253,30 +252,12 @@ const getHistoryOrder = async (req, res) => {
             });
         }
 
-        let paymentStatusArr = [];
-        try {
-            paymentStatusArr = JSON.parse(payment_status);
-        } catch {
-            return res.status(400).json({
-                status: "error",
-                message: "payment_status phải là chuỗi JSON mảng hợp lệ.",
-            });
-        }
-
-        if (paymentStatusArr.length === 0) {
-            return res.status(400).json({
-                status: "error",
-                message: "Thiếu điều kiện payment_status.",
-            });
-        }
-
         const [orders] = await pool.query(
             `SELECT * FROM orders 
-                 WHERE user_id = ? 
-                        AND status = ? 
-                        AND payment_status IN (?)
-                ORDER BY created_at DESC, id DESC`,
-            [userId, phase, paymentStatusArr],
+             WHERE user_id = ? 
+               AND status = ? 
+             ORDER BY created_at DESC, id DESC`,
+            [userId, phase],
         );
 
         if (orders.length === 0) {
@@ -302,7 +283,6 @@ const getHistoryOrder = async (req, res) => {
             [orderIDs],
         );
 
-        // 5. Lấy danh sách ảnh từ bảng product_images cho các sản phẩm có trong đơn
         const productIds = [...new Set(itemRows.map((row) => row.product_id).filter(Boolean))];
 
         const imagesByProductId = {};
@@ -360,4 +340,101 @@ const getHistoryOrder = async (req, res) => {
     }
 };
 
-export { createOrder, getHistoryOrder };
+const getUserOrderDetail = async (req, res) => {
+    try {
+        const userId = req.user?.id;
+        if (!userId) {
+            return res.status(401).json({
+                status: "error",
+                message: "Unauthorized",
+            });
+        }
+
+        const orderId = req.params.orderId;
+        if (!orderId) {
+            return res.status(400).json({
+                status: "error",
+                message: "Thiếu mã đơn hàng (orderId).",
+            });
+        }
+
+        const [orderRows] = await pool.query(
+            `SELECT * FROM orders 
+             WHERE order_id = ? AND user_id = ? 
+            LIMIT 1`,
+            [orderId, userId],
+        );
+
+        const order = orderRows[0];
+        if (!order) {
+            return res.status(404).json({
+                status: "error",
+                message: "Không tìm thấy đơn hàng.",
+            });
+        }
+
+        const [itemRows] = await pool.query(
+            `SELECT 
+        oi.id AS item_id,
+        oi.order_id,
+        oi.product_id,
+        oi.quantity,
+        oi.price AS order_price,
+        p.*
+      FROM order_items oi
+      LEFT JOIN products p ON oi.product_id = p.id
+      WHERE oi.order_id = ?`,
+            [order.id],
+        );
+
+        const productIds = [...new Set(itemRows.map((row) => row.product_id).filter(Boolean))];
+
+        const imagesByProductId = {};
+        if (productIds.length > 0) {
+            const [imageRows] = await pool.query(
+                "SELECT * FROM product_images WHERE product_id IN (?)",
+                [productIds],
+            );
+
+            for (const img of imageRows) {
+                if (!imagesByProductId[img.product_id]) {
+                    imagesByProductId[img.product_id] = [];
+                }
+                imagesByProductId[img.product_id].push(img);
+            }
+        }
+
+        const items = itemRows.map((row) => {
+            const { item_id, order_id, product_id, quantity, order_price, ...productData } = row;
+
+            const productImages = imagesByProductId[product_id] || [];
+
+            return {
+                id: item_id,
+                product_id,
+                quantity,
+                price: order_price,
+                subtotal: Number(order_price) * Number(quantity),
+                product: {
+                    ...productData,
+                    images: productImages,
+                },
+            };
+        });
+
+        return res.status(200).json({
+            status: "success",
+            data: {
+                ...order,
+                items,
+            },
+        });
+    } catch (err) {
+        console.error("getUserOrderDetail error:", err);
+        return res.status(500).json({
+            status: "error",
+            message: err.message,
+        });
+    }
+};
+export { createOrder, getHistoryOrder, getUserOrderDetail };
