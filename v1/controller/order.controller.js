@@ -225,9 +225,9 @@ const createOrder = async (req, res) => {
 };
 
 const VALID_PHASES = [
-    "waiting-payment",
-    "pending-confirmation",
-    "awaiting-pickup",
+    "waiting_payment",
+    "pending_confirmation",
+    "awaiting_pickup",
     "inTransit",
     "delivered",
     "cancelled",
