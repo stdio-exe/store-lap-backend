@@ -235,14 +235,6 @@ const VALID_PHASES = [
 
 const getHistoryOrder = async (req, res) => {
     try {
-        const userId = req.user?.id;
-        if (!userId) {
-            return res.status(401).json({
-                status: "error",
-                message: "Unauthorized",
-            });
-        }
-
         const { phase } = req.params;
 
         if (!VALID_PHASES.includes(phase)) {
@@ -342,14 +334,6 @@ const getHistoryOrder = async (req, res) => {
 
 const getUserOrderDetail = async (req, res) => {
     try {
-        const userId = req.user?.id;
-        if (!userId) {
-            return res.status(401).json({
-                status: "error",
-                message: "Unauthorized",
-            });
-        }
-
         const orderId = req.params.orderId;
         if (!orderId) {
             return res.status(400).json({
