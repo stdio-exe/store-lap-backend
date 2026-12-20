@@ -68,3 +68,8 @@ export async function Verify(req, res, next) {
         });
     }
 }
+
+export async function VerifyAdmin(req, res, next) {
+    if (req.user.role != "Admin") return res.status(403).json({ message: "Access forbidden" });
+    next();
+}
