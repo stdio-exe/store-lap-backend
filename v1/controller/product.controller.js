@@ -1,4 +1,5 @@
 import pool from "../config/db.js";
+import { deleteMultipleImages, uploadMultipleImages } from "../services/cloudinary.service.js";
 
 const getProducts = async (req, res) => {
     try {
@@ -244,4 +245,395 @@ const getProductById = async (req, res) => {
     }
 };
 
-export { getProducts, getProductById };
+const toNullableNumber = (val) => {
+    if (val === undefined || val === null || val === "") return null;
+    const num = Number(val);
+    return Number.isNaN(num) ? null : num;
+};
+
+// 1. Thêm sản phẩm mới
+const createProduct = async (req, res) => {
+    const connection = await pool.getConnection();
+    let uploadedImages = [];
+
+    try {
+        const {
+            sku,
+            name,
+            cpu,
+            card,
+            ram,
+            storage,
+            screen,
+            battery,
+            weight,
+            os,
+            price,
+            stock,
+            original_price,
+            category,
+            warranty,
+        } = req.body;
+
+        // Kiểm tra 2 trường NOT NULL trong bảng products
+        if (!sku?.trim() || !name?.trim()) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Vui lòng nhập đầy đủ SKU và tên sản phẩm.",
+            });
+        }
+
+        const normalizedSku = sku.trim();
+
+        // Kiểm tra trùng SKU
+        const [existing] = await connection.query("SELECT id FROM products WHERE sku = ? LIMIT 1", [
+            normalizedSku,
+        ]);
+
+        if (existing.length > 0) {
+            return res.status(409).json({
+                status: "error",
+                code: 409,
+                message: "Mã SKU đã tồn tại.",
+            });
+        }
+
+        // Upload ảnh lên Cloudinary nếu có chọn file
+        const files = req.files || [];
+        if (files.length > 0) {
+            uploadedImages = await uploadMultipleImages(files);
+        }
+
+        await connection.beginTransaction();
+
+        // Thêm sản phẩm vào bảng products
+        const [result] = await connection.query(
+            `INSERT INTO products (
+        sku, name, cpu, card, ram, storage, screen, battery, weight, os,
+        price, stock, original_price, category, warranty
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+                normalizedSku,
+                name.trim(),
+                cpu?.trim() || null,
+                card?.trim() || null,
+                ram?.trim() || null,
+                storage?.trim() || null,
+                screen?.trim() || null,
+                battery?.trim() || null,
+                weight?.trim() || null,
+                os?.trim() || null,
+                toNullableNumber(price),
+                toNullableNumber(stock),
+                toNullableNumber(original_price),
+                category?.trim() || null,
+                toNullableNumber(warranty),
+            ],
+        );
+
+        const productId = result.insertId;
+
+        // Bulk insert ảnh vào bảng product_images
+        if (uploadedImages.length > 0) {
+            const imageValues = uploadedImages.map((img) => [productId, img.url, img.public_id]);
+
+            await connection.query(
+                "INSERT INTO product_images (product_id, url, public_id) VALUES ?",
+                [imageValues],
+            );
+        }
+
+        await connection.commit();
+
+        // Lấy lại sản phẩm kèm danh sách ảnh
+        const [productRows] = await pool.query("SELECT * FROM products WHERE id = ? LIMIT 1", [
+            productId,
+        ]);
+        const [imageRows] = await pool.query(
+            "SELECT id, product_id, url, public_id FROM product_images WHERE product_id = ?",
+            [productId],
+        );
+
+        return res.status(201).json({
+            status: "success",
+            data: {
+                ...productRows[0],
+                images: imageRows,
+            },
+            message: "Thêm sản phẩm thành công.",
+        });
+    } catch (err) {
+        await connection.rollback();
+
+        // Nếu lưu DB lỗi sau khi đã upload ảnh thì xóa ảnh rác trên Cloudinary
+        if (uploadedImages.length > 0) {
+            await deleteMultipleImages(uploadedImages.map((img) => img.public_id));
+        }
+
+        if (err.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({
+                status: "error",
+                code: 409,
+                message: "Mã SKU đã tồn tại.",
+            });
+        }
+
+        console.error("createProduct error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    } finally {
+        connection.release();
+    }
+};
+
+// 2. Sửa sản phẩm
+const updateProduct = async (req, res) => {
+    const connection = await pool.getConnection();
+    let newUploadedImages = [];
+
+    try {
+        const productId = req.body.id;
+        const {
+            sku,
+            name,
+            cpu,
+            card,
+            ram,
+            storage,
+            screen,
+            battery,
+            weight,
+            os,
+            price,
+            stock,
+            original_price,
+            category,
+            warranty,
+        } = req.body;
+
+        if (!productId) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Thiếu id sản phẩm cần cập nhật.",
+            });
+        }
+
+        // Kiểm tra sản phẩm tồn tại
+        const [existingRows] = await connection.query(
+            "SELECT id FROM products WHERE id = ? LIMIT 1",
+            [productId],
+        );
+
+        if (existingRows.length === 0) {
+            return res.status(404).json({
+                status: "error",
+                code: 404,
+                message: "Không tìm thấy sản phẩm.",
+            });
+        }
+
+        if (!sku?.trim() || !name?.trim()) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Vui lòng nhập đầy đủ SKU và tên sản phẩm.",
+            });
+        }
+
+        const normalizedSku = sku.trim();
+
+        // Kiểm tra trùng SKU với sản phẩm khác
+        const [duplicateSku] = await connection.query(
+            "SELECT id FROM products WHERE sku = ? AND id != ? LIMIT 1",
+            [normalizedSku, productId],
+        );
+
+        if (duplicateSku.length > 0) {
+            return res.status(409).json({
+                status: "error",
+                code: 409,
+                message: "Mã SKU đã được sử dụng bởi sản phẩm khác.",
+            });
+        }
+
+        const files = req.files || [];
+        let oldPublicIds = [];
+
+        // Nếu người dùng có upload ảnh mới thì lấy danh sách ảnh cũ & upload ảnh mới trước
+        if (files.length > 0) {
+            const [oldImages] = await connection.query(
+                "SELECT public_id FROM product_images WHERE product_id = ?",
+                [productId],
+            );
+            oldPublicIds = oldImages.map((img) => img.public_id).filter(Boolean);
+            newUploadedImages = await uploadMultipleImages(files);
+        }
+
+        await connection.beginTransaction();
+
+        await connection.query(
+            `UPDATE products
+       SET sku = ?, name = ?, cpu = ?, card = ?, ram = ?, storage = ?,
+           screen = ?, battery = ?, weight = ?, os = ?, price = ?, stock = ?,
+           original_price = ?, category = ?, warranty = ?
+       WHERE id = ?`,
+            [
+                normalizedSku,
+                name.trim(),
+                cpu?.trim() || null,
+                card?.trim() || null,
+                ram?.trim() || null,
+                storage?.trim() || null,
+                screen?.trim() || null,
+                battery?.trim() || null,
+                weight?.trim() || null,
+                os?.trim() || null,
+                toNullableNumber(price),
+                toNullableNumber(stock),
+                toNullableNumber(original_price),
+                category?.trim() || null,
+                toNullableNumber(warranty),
+                productId,
+            ],
+        );
+
+        // Chỉ thay thế bảng product_images nếu có upload ảnh mới
+        if (newUploadedImages.length > 0) {
+            await connection.query("DELETE FROM product_images WHERE product_id = ?", [productId]);
+
+            const imageValues = newUploadedImages.map((img) => [productId, img.url, img.public_id]);
+
+            await connection.query(
+                "INSERT INTO product_images (product_id, url, public_id) VALUES ?",
+                [imageValues],
+            );
+        }
+
+        await connection.commit();
+
+        // Commit thành công rồi mới xóa ảnh cũ trên Cloudinary
+        if (oldPublicIds.length > 0) {
+            await deleteMultipleImages(oldPublicIds);
+        }
+
+        const [updatedRows] = await pool.query("SELECT * FROM products WHERE id = ? LIMIT 1", [
+            productId,
+        ]);
+        const [imageRows] = await pool.query(
+            "SELECT id, product_id, url, public_id FROM product_images WHERE product_id = ?",
+            [productId],
+        );
+
+        return res.status(200).json({
+            status: "success",
+            data: {
+                ...updatedRows[0],
+                images: imageRows,
+            },
+            message: "Cập nhật sản phẩm thành công.",
+        });
+    } catch (err) {
+        await connection.rollback();
+
+        if (newUploadedImages.length > 0) {
+            await deleteMultipleImages(newUploadedImages.map((img) => img.public_id));
+        }
+
+        if (err.code === "ER_DUP_ENTRY") {
+            return res.status(409).json({
+                status: "error",
+                code: 409,
+                message: "Mã SKU đã được sử dụng bởi sản phẩm khác.",
+            });
+        }
+
+        console.error("updateProduct error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    } finally {
+        connection.release();
+    }
+};
+
+// 3. Xóa sản phẩm
+const deleteProduct = async (req, res) => {
+    const connection = await pool.getConnection();
+
+    try {
+        const productId = req.body.id;
+
+        if (!productId) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Thiếu id sản phẩm cần xóa.",
+            });
+        }
+
+        const [existingRows] = await connection.query(
+            "SELECT id FROM products WHERE id = ? LIMIT 1",
+            [productId],
+        );
+
+        if (existingRows.length === 0) {
+            return res.status(404).json({
+                status: "error",
+                code: 404,
+                message: "Không tìm thấy sản phẩm.",
+            });
+        }
+
+        const [imageRows] = await connection.query(
+            "SELECT public_id FROM product_images WHERE product_id = ?",
+            [productId],
+        );
+        const publicIds = imageRows.map((img) => img.public_id).filter(Boolean);
+
+        await connection.beginTransaction();
+
+        await connection.query("DELETE FROM product_images WHERE product_id = ?", [productId]);
+        await connection.query("DELETE FROM products WHERE id = ?", [productId]);
+
+        await connection.commit();
+
+        // Xóa DB xong mới xóa ảnh trên Cloudinary
+        if (publicIds.length > 0) {
+            await deleteMultipleImages(publicIds);
+        }
+
+        return res.status(200).json({
+            status: "success",
+            message: "Xóa sản phẩm thành công.",
+        });
+    } catch (err) {
+        await connection.rollback();
+
+        // Sản phẩm đã có trong order_items (ràng buộc khóa ngoại)
+        if (err.code === "ER_ROW_IS_REFERENCED_2") {
+            return res.status(409).json({
+                status: "error",
+                code: 409,
+                message: "Không thể xóa sản phẩm vì đã có trong đơn hàng.",
+            });
+        }
+
+        console.error("deleteProduct error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    } finally {
+        connection.release();
+    }
+};
+
+export { getProducts, getProductById, createProduct, updateProduct, deleteProduct };
