@@ -425,4 +425,478 @@ const getUserOrderDetail = async (req, res) => {
         });
     }
 };
-export { createOrder, getHistoryOrder, getUserOrderDetail };
+
+const VALID_ORDER_STATUSES = [
+    "all",
+    "waiting-payment",
+    "pending-confirmation",
+    "awaiting-pickup",
+    "inTransit",
+    "delivered",
+    "cancelled",
+];
+
+const VALID_PAYMENT_STATUSES = ["Pending", "Paid", "Unpaid"];
+const VALID_PAYMENT_METHODS = ["Online", "Offline"];
+
+// 1. Lấy tất cả đơn hàng theo status (từ req.params.status)
+const getAllOrdersByStatus = async (req, res) => {
+    try {
+        const { status } = req.params;
+
+        if (!status || !VALID_ORDER_STATUSES.includes(status)) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: `Trạng thái đơn hàng không hợp lệ: ${status}`,
+            });
+        }
+
+        const isAll = status === "all";
+        const query = `
+      SELECT 
+        o.id,
+        o.order_id,
+        o.user_id,
+        o.payment_status,
+        o.status,
+        o.payment_method,
+        o.total_payment,
+        o.receiver_name,
+        o.receiver_phone,
+        o.receiver_email,
+        o.address,
+        o.city,
+        o.ward,
+        o.notes,
+        o.created_at,
+        o.updated_at,
+        COUNT(oi.id) AS item_count
+      FROM orders o
+      LEFT JOIN order_items oi ON oi.order_id = o.id
+      ${isAll ? "" : "WHERE o.status = ?"}
+      GROUP BY o.id
+      ORDER BY o.created_at DESC, o.id DESC
+    `;
+
+        const params = isAll ? [] : [status];
+        const [orders] = await pool.query(query, params);
+
+        if (orders.length === 0) {
+            return res.status(200).json({
+                status: "success",
+                data: [],
+            });
+        }
+
+        // Lấy toàn bộ order_items của các đơn hàng vừa truy vấn
+        const orderIds = orders.map((o) => o.id);
+        const [itemRows] = await pool.query(
+            `SELECT id, order_id, product_id, quantity, price
+       FROM order_items
+       WHERE order_id IN (?)
+       ORDER BY id ASC`,
+            [orderIds],
+        );
+
+        // Gom nhóm order_items theo order_id
+        const itemsByOrderId = {};
+        for (const item of itemRows) {
+            if (!itemsByOrderId[item.order_id]) {
+                itemsByOrderId[item.order_id] = [];
+            }
+            itemsByOrderId[item.order_id].push(item);
+        }
+
+        const ordersWithItems = orders.map((order) => ({
+            ...order,
+            items: itemsByOrderId[order.id] || [],
+        }));
+
+        return res.status(200).json({
+            status: "success",
+            data: ordersWithItems,
+        });
+    } catch (err) {
+        console.error("getAllOrdersByStatus error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    }
+};
+
+// 2. Sửa đơn hàng
+const updateOrder = async (req, res) => {
+    try {
+        const orderId = req.body.id;
+        const {
+            payment_status,
+            status,
+            payment_method,
+            total_payment,
+            receiver_name,
+            receiver_phone,
+            receiver_email,
+            address,
+            city,
+            ward,
+            notes,
+        } = req.body;
+
+        if (!orderId) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Thiếu id đơn hàng cần cập nhật.",
+            });
+        }
+
+        // Kiểm tra đơn hàng tồn tại
+        const [existingRows] = await pool.query("SELECT id FROM orders WHERE id = ? LIMIT 1", [
+            orderId,
+        ]);
+
+        if (existingRows.length === 0) {
+            return res.status(404).json({
+                status: "error",
+                code: 404,
+                message: "Không tìm thấy đơn hàng.",
+            });
+        }
+
+        // Kiểm tra các giá trị enum hợp lệ
+        if (payment_status && !VALID_PAYMENT_STATUSES.includes(payment_status)) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Trạng thái thanh toán không hợp lệ (Pending, Paid, Unpaid).",
+            });
+        }
+
+        if (status && (!VALID_ORDER_STATUSES.includes(status) || status === "all")) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Trạng thái đơn hàng không hợp lệ.",
+            });
+        }
+
+        if (payment_method && !VALID_PAYMENT_METHODS.includes(payment_method)) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Phương thức thanh toán không hợp lệ (Online, Offline).",
+            });
+        }
+
+        const totalPaymentVal =
+            total_payment !== undefined && total_payment !== "" ? Number(total_payment) : null;
+
+        if (totalPaymentVal !== null && (Number.isNaN(totalPaymentVal) || totalPaymentVal < 0)) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Tổng tiền phải là số không âm.",
+            });
+        }
+
+        // Cập nhật các trường từ form (không sửa created_at)
+        await pool.query(
+            `UPDATE orders
+       SET payment_status = COALESCE(?, payment_status),
+           status = COALESCE(?, status),
+           payment_method = COALESCE(?, payment_method),
+           total_payment = COALESCE(?, total_payment),
+           receiver_name = COALESCE(?, receiver_name),
+           receiver_phone = COALESCE(?, receiver_phone),
+           receiver_email = ?,
+           address = COALESCE(?, address),
+           city = COALESCE(?, city),
+           ward = COALESCE(?, ward),
+           notes = ?
+       WHERE id = ?`,
+            [
+                payment_status || null,
+                status || null,
+                payment_method || null,
+                totalPaymentVal,
+                receiver_name?.trim() || null,
+                receiver_phone?.trim() || null,
+                receiver_email?.trim() || null,
+                address?.trim() || null,
+                city?.trim() || null,
+                ward?.trim() || null,
+                notes?.trim() || null,
+                orderId,
+            ],
+        );
+
+        // Lấy lại đơn hàng vừa cập nhật kèm danh sách order_items
+        const [updatedRows] = await pool.query("SELECT * FROM orders WHERE id = ? LIMIT 1", [
+            orderId,
+        ]);
+        const [items] = await pool.query("SELECT * FROM order_items WHERE order_id = ?", [orderId]);
+
+        return res.status(200).json({
+            status: "success",
+            data: {
+                ...updatedRows[0],
+                items,
+            },
+            message: "Cập nhật đơn hàng thành công.",
+        });
+    } catch (err) {
+        console.error("updateOrder error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    }
+};
+
+// 3. Xóa đơn hàng
+const deleteOrder = async (req, res) => {
+    const connection = await pool.getConnection();
+
+    try {
+        const orderId = req.body.id;
+
+        if (!orderId) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Thiếu id đơn hàng cần xóa.",
+            });
+        }
+
+        const [existingRows] = await connection.query(
+            "SELECT id FROM orders WHERE id = ? LIMIT 1",
+            [orderId],
+        );
+
+        if (existingRows.length === 0) {
+            return res.status(404).json({
+                status: "error",
+                code: 404,
+                message: "Không tìm thấy đơn hàng.",
+            });
+        }
+
+        await connection.beginTransaction();
+
+        // Xóa các bản ghi order_items trước rồi mới xóa đơn hàng trong bảng orders
+        await connection.query("DELETE FROM order_items WHERE order_id = ?", [orderId]);
+        await connection.query("DELETE FROM orders WHERE id = ?", [orderId]);
+
+        await connection.commit();
+
+        return res.status(200).json({
+            status: "success",
+            message: "Xóa đơn hàng thành công.",
+        });
+    } catch (err) {
+        await connection.rollback();
+        console.error("deleteOrder error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    } finally {
+        connection.release();
+    }
+};
+
+// Sửa order_item (product_id, quantity, price) và tự động tính lại tổng tiền đơn
+const updateOrderItem = async (req, res) => {
+    const connection = await pool.getConnection();
+
+    try {
+        const itemId = req.body.id;
+        const { product_id, quantity, price } = req.body;
+
+        if (!itemId) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Thiếu id chi tiết đơn hàng cần sửa.",
+            });
+        }
+
+        const qtyVal = quantity !== undefined && quantity !== "" ? Number(quantity) : null;
+        const priceVal = price !== undefined && price !== "" ? Number(price) : null;
+
+        if (qtyVal !== null && (!Number.isInteger(qtyVal) || qtyVal <= 0)) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Số lượng phải là số nguyên lớn hơn 0.",
+            });
+        }
+
+        if (priceVal !== null && (Number.isNaN(priceVal) || priceVal < 0)) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Giá sản phẩm phải là số không âm.",
+            });
+        }
+
+        // Kiểm tra order_item có tồn tại không
+        const [existingRows] = await connection.query(
+            "SELECT id, order_id FROM order_items WHERE id = ? LIMIT 1",
+            [itemId],
+        );
+
+        if (existingRows.length === 0) {
+            return res.status(404).json({
+                status: "error",
+                code: 404,
+                message: "Không tìm thấy chi tiết đơn hàng.",
+            });
+        }
+
+        const parentOrderId = existingRows[0].order_id;
+
+        await connection.beginTransaction();
+
+        // Cập nhật dòng order_item
+        await connection.query(
+            `UPDATE order_items
+       SET product_id = COALESCE(?, product_id),
+           quantity = COALESCE(?, quantity),
+           price = COALESCE(?, price)
+       WHERE id = ?`,
+            [product_id || null, qtyVal, priceVal, itemId],
+        );
+
+        // Tính lại tổng tiền đơn hàng trong bảng orders
+        const [sumRows] = await connection.query(
+            `SELECT COALESCE(SUM(quantity * price), 0) AS new_total
+       FROM order_items
+       WHERE order_id = ?`,
+            [parentOrderId],
+        );
+
+        const newTotal = Number(sumRows[0].new_total);
+
+        await connection.query("UPDATE orders SET total_payment = ? WHERE id = ?", [
+            newTotal,
+            parentOrderId,
+        ]);
+
+        await connection.commit();
+
+        const [updatedItemRows] = await pool.query(
+            "SELECT id, order_id, product_id, quantity, price FROM order_items WHERE id = ? LIMIT 1",
+            [itemId],
+        );
+
+        return res.status(200).json({
+            status: "success",
+            data: {
+                item: updatedItemRows[0],
+                total_payment: newTotal,
+            },
+            message: "Cập nhật chi tiết đơn hàng thành công.",
+        });
+    } catch (err) {
+        await connection.rollback();
+        console.error("updateOrderItem error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    } finally {
+        connection.release();
+    }
+};
+
+// Xóa order_item và tự động tính lại tổng tiền đơn
+const deleteOrderItem = async (req, res) => {
+    const connection = await pool.getConnection();
+
+    try {
+        const itemId = req.body.id;
+
+        if (!itemId) {
+            return res.status(400).json({
+                status: "error",
+                code: 400,
+                message: "Thiếu id chi tiết đơn hàng cần xóa.",
+            });
+        }
+
+        const [existingRows] = await connection.query(
+            "SELECT id, order_id FROM order_items WHERE id = ? LIMIT 1",
+            [itemId],
+        );
+
+        if (existingRows.length === 0) {
+            return res.status(404).json({
+                status: "error",
+                code: 404,
+                message: "Không tìm thấy chi tiết đơn hàng.",
+            });
+        }
+
+        const parentOrderId = existingRows[0].order_id;
+
+        await connection.beginTransaction();
+
+        // Xóa dòng sản phẩm
+        await connection.query("DELETE FROM order_items WHERE id = ?", [itemId]);
+
+        // Tính lại tổng tiền đơn hàng còn lại
+        const [sumRows] = await connection.query(
+            `SELECT COALESCE(SUM(quantity * price), 0) AS new_total
+       FROM order_items
+       WHERE order_id = ?`,
+            [parentOrderId],
+        );
+
+        const newTotal = Number(sumRows[0].new_total);
+
+        await connection.query("UPDATE orders SET total_payment = ? WHERE id = ?", [
+            newTotal,
+            parentOrderId,
+        ]);
+
+        await connection.commit();
+
+        return res.status(200).json({
+            status: "success",
+            data: {
+                deleted_id: Number(itemId),
+                order_id: parentOrderId,
+                total_payment: newTotal,
+            },
+            message: "Xóa chi tiết đơn hàng thành công.",
+        });
+    } catch (err) {
+        await connection.rollback();
+        console.error("deleteOrderItem error:", err);
+        return res.status(500).json({
+            status: "error",
+            code: 500,
+            message: "Internal Server Error",
+        });
+    } finally {
+        connection.release();
+    }
+};
+
+export {
+    createOrder,
+    getHistoryOrder,
+    getUserOrderDetail,
+    getAllOrdersByStatus,
+    updateOrder,
+    deleteOrder,
+    updateOrderItem,
+    deleteOrderItem,
+};
