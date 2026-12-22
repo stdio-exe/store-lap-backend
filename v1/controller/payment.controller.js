@@ -93,6 +93,11 @@ const receiveWebhook = async (req, res) => {
         }
 
         const order = orders[0];
+        if (req.query.cancel === "true") {
+            await pool.query("UPDATE orders SET status = 'cancelled' WHERE id = ?", [order.id]);
+
+            return res.status(200).json({ message: "Payment cancelled" });
+        }
 
         if (order.payment_status === "Paid") {
             return res.status(200).json({
