@@ -80,7 +80,7 @@ const createReview = async (req, res) => {
     }
 };
 
-// 2. Lấy danh sách đánh giá theo sản phẩm (kèm thống kê sao & phân trang)
+// 2. Lấy danh sách đánh giá theo sản phẩm (kèm thống kê sao)
 const getReviewsByProduct = async (req, res) => {
     try {
         const productId = req.query.product_id;
@@ -92,10 +92,6 @@ const getReviewsByProduct = async (req, res) => {
                 message: "Thiếu product_id.",
             });
         }
-
-        const page = Math.max(1, Number(req.query.page) || 1);
-        const limit = Math.max(1, Number(req.query.limit) || 5);
-        const offset = (page - 1) * limit;
 
         // Lấy thống kê tổng quan (điểm trung bình, tổng lượt, số lượng từng mức sao)
         const [statsRows] = await pool.query(
@@ -117,14 +113,13 @@ const getReviewsByProduct = async (req, res) => {
         const toPercent = (count) =>
             total === 0 ? 0 : Number(((Number(count) / total) * 100).toFixed(1));
 
-        // Lấy danh sách review theo trang mới nhất trước
+        // Lấy danh sách review mới nhất trước
         const [reviews] = await pool.query(
             `SELECT id, product_id, user_id, name, phone, rating, content, created_at
        FROM reviews
        WHERE product_id = ?
-       ORDER BY created_at DESC, id DESC
-       LIMIT ? OFFSET ?`,
-            [productId, limit, offset],
+       ORDER BY created_at DESC, id DESC`,
+            [productId],
         );
 
         return res.status(200).json({
@@ -138,12 +133,6 @@ const getReviewsByProduct = async (req, res) => {
                     count: Number(stats[`star_${star}`]) || 0,
                     percent: toPercent(stats[`star_${star}`]),
                 })),
-            },
-            pagination: {
-                page,
-                limit,
-                total,
-                totalPages: Math.ceil(total / limit),
             },
         });
     } catch (err) {
