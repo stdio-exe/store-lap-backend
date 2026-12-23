@@ -1,6 +1,10 @@
 import { Router } from "express";
-import { createReview, deleteReview, getReviewsByProduct } from "../controller/review.controller";
-import { Verify } from "../middleware/verify";
+import {
+    createReview,
+    deleteReview,
+    getReviewsByProduct,
+} from "../controller/review.controller.js";
+import { Verify } from "../middleware/verify.js";
 
 const reviewRouter = Router();
 
