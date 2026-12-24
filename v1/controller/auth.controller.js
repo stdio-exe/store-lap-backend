@@ -235,6 +235,7 @@ const Login = async (req, res) => {
             expiresIn: "7d",
             algorithm: "HS256",
         });
+
         const isProduction = NODE_ENV === "production";
         let optAccessToken = {
             maxAge: 60 * 5 * 1000, // 5 phút
@@ -252,6 +253,23 @@ const Login = async (req, res) => {
 
         res.cookie("AccessToken", accessToken, optAccessToken);
         res.cookie("RefreshToken", refreshToken, optRefreshToken);
+
+        // --- mergeGuestAfterLogin ---
+        const guestToken = req.cookies?.chat_token;
+        if (guestToken) {
+            await pool.query(
+                `UPDATE chat_messages
+         SET user_id = ?, guest_token = NULL
+         WHERE guest_token = ?`,
+                [user.id, guestToken],
+            );
+
+            res.clearCookie("chat_token", {
+                httpOnly: true,
+                secure: isProduction,
+                sameSite: isProduction ? "none" : "strict",
+            });
+        }
 
         const newLastActive = Math.floor(Date.now() / 1000);
         await pool.query("UPDATE users SET lastActive = ? WHERE id = ?", [newLastActive, user.id]);

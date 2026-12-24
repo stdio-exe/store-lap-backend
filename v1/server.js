@@ -8,6 +8,7 @@ import orderRouter from "./routes/order.route.js";
 import voucherRouter from "./routes/voucher.route.js";
 import userRouter from "./routes/user.route.js";
 import reviewRouter from "./routes/review.route.js";
+import chatRouter from "./routes/chat.route.js";
 
 const app = express();
 app.use(
@@ -27,6 +28,7 @@ app.use("/api", voucherRouter);
 app.use("/api", orderRouter);
 app.use("/api", userRouter);
 app.use("/api", reviewRouter);
+app.use("/api", chatRouter);
 
 // === 5 - START UP SERVER ===
 app.listen(8080, () => console.log(`Server running on ${8080}`));
