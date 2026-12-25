@@ -119,9 +119,10 @@ const sendMessage = async (req, res) => {
             .join("\n");
 
         const prompt = `Bạn là trợ lý bán hàng cho website bán laptop.
-                Dưới đây là danh sách một số sản phẩm hiện có:
-                ${productList}
-                Hãy trả lời ngắn gọn, trung thực, chỉ dùng thông tin trong danh sách sản phẩm nếu cần.`;
+            Dưới đây là danh sách một số sản phẩm hiện có:
+            ${productList}
+            Hãy trả lời ngắn gọn, trung thực, chỉ dùng thông tin trong danh sách sản phẩm nếu cần.
+            Yêu cầu định dạng: Trả lời thành câu hoặc đoạn văn liền mạch bằng văn bản thuần (plain text). Tuyệt đối không sử dụng định dạng Markdown, không dùng dấu **, *, # hoặc gạch đầu dòng.`;
 
         // Lấy 6 tin nhắn gần nhất (trừ tin vừa tạo để tránh lặp khi push ở dưới) và sắp xếp tăng dần
         const whereClause = userId ? "user_id = ?" : "guest_token = ?";
