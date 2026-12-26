@@ -428,9 +428,9 @@ const getUserOrderDetail = async (req, res) => {
 
 const VALID_ORDER_STATUSES = [
     "all",
-    "waiting-payment",
-    "pending-confirmation",
-    "awaiting-pickup",
+    "waiting_payment",
+    "pending_confirmation",
+    "awaiting_pickup",
     "inTransit",
     "delivered",
     "cancelled",
